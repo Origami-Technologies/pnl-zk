@@ -22,7 +22,8 @@ func verifyBundle(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("verify-bundle", flag.ExitOnError)
 	path := fs.String("bundle", "", "bundle JSON file")
 	koios := fs.String("koios", "", "Koios API base, e.g. https://api.koios.rest/api/v1")
-	walletsPath := fs.String("wallets", "", `anchor wallets: [{"address": "addr1…", "from": "YYYY-MM-DD", "to": "…"}]`)
+	walletsPath := fs.String("wallets", "",
+		`anchor wallets: [{"address": "addr1…", "from": "YYYY-MM-DD", "to": "…"}]; default: the published ones`)
 	_ = fs.Parse(args)
 	raw, err := os.ReadFile(*path)
 	if err != nil {
@@ -33,16 +34,15 @@ func verifyBundle(ctx context.Context, args []string) error {
 		return fmt.Errorf("bundle: %w", err)
 	}
 	res, _ := bundle.Verify(&b)
-	if *koios != "" && res.OK {
-		var ws []bundle.Wallet
-		if *walletsPath == "" {
-			return errors.New("-koios needs -wallets: an anchor is ours only if sent from our wallet")
-		}
-		if raw, err = os.ReadFile(*walletsPath); err == nil {
-			err = json.Unmarshal(raw, &ws)
-		}
-		if err != nil {
-			return fmt.Errorf("wallets: %w", err)
+	if *koios != "" && res.OK && len(res.Anchors) > 0 {
+		ws := bundle.NetworkOf(res.Anchors[0].WalletAddress).Wallets
+		if *walletsPath != "" {
+			if raw, err = os.ReadFile(*walletsPath); err == nil {
+				err = json.Unmarshal(raw, &ws)
+			}
+			if err != nil {
+				return fmt.Errorf("wallets: %w", err)
+			}
 		}
 		txs, err := chainTxs(ctx, &http.Client{Timeout: 8 * time.Second}, *koios, ws, res.Anchors)
 		if err != nil {

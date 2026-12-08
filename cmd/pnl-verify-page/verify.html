@@ -1,0 +1,216 @@
+<!doctype html>
+<!--
+  Offline verifier of Origami PnL cards. Open this file in a browser and drop a card file on it.
+
+  It makes no network requests. The verifier is the Go code of github.com/Origami-Technologies/pnl-zk
+  (internal/bundle), compiled to WebAssembly and embedded below as base64; everything else is the short script at
+  the end of this file. To check that the embedded verifier is built from that code, rebuild this page with the
+  same Go version (shown at the bottom of the page):
+
+    git clone https://github.com/Origami-Technologies/pnl-zk && cd pnl-zk
+    go run ./cmd/pnl-verify-page -o pnl-verify.html
+
+  and compare the verifier sha256 the build prints with the one shown on the page.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:">
+<title>PnL card verifier</title>
+<style>
+  :root {
+    --bg: #0b0a0d; --panel: #16131b; --line: #2c2535; --text: #f2eff6; --muted: #a59fb0; --dim: #6f6879;
+    --brand: #a371d6; --green: #20b26c; --red: #e5484d; --amber: #e6aa28;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 880px; margin: 0 auto; padding: 40px 16px 64px; display: flex; flex-direction: column; gap: 20px; }
+  h1 { margin: 0; font-size: 28px; }
+  h2 { margin: 0 0 12px; font-size: 18px; }
+  p { margin: 0; color: var(--muted); }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  a { color: var(--brand); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 24px; }
+  .drop {
+    display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 48px 24px; text-align: center;
+    border: 2px dashed var(--line); border-radius: 16px; cursor: pointer; transition: border-color .15s;
+  }
+  .drop.over, .drop:hover { border-color: var(--brand); }
+  .drop strong { font-size: 18px; }
+  .verdict { display: flex; gap: 18px; align-items: center; }
+  .seal {
+    flex: 0 0 auto; width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center;
+    font-size: 32px; font-weight: 700;
+  }
+  .ok .seal { color: var(--green); background: rgba(32, 178, 108, .15); }
+  .bad .seal { color: var(--red); background: rgba(229, 72, 77, .15); }
+  .ok .status { color: var(--green); }
+  .bad .status { color: var(--red); }
+  .status { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .tile { border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  .tile span { display: block; font-size: 12px; color: var(--muted); }
+  .tile b { font-size: 20px; font-variant-numeric: tabular-nums; }
+  .up { color: var(--green); } .down { color: var(--red); }
+  .note { padding: 12px 14px; border-radius: 10px; background: rgba(230, 170, 40, .1); color: var(--amber); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--dim); font-weight: 500; padding: 0 8px 8px; }
+  td { padding: 10px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+  td.mono, td .mono { word-break: break-all; }
+  td:first-child { white-space: nowrap; }
+  #report { display: flex; flex-direction: column; gap: 20px; }
+  ul.errors { margin: 8px 0 0; padding-left: 18px; color: var(--red); font-size: 13px; }
+  .foot { font-size: 12px; color: var(--dim); }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <h1>PnL card verifier</h1>
+    <p>Checks an Origami PnL card on this computer. Nothing is sent anywhere.</p>
+  </div>
+
+  <label class="drop" id="drop">
+    <strong>Drop the card file here</strong>
+    <p>or click to choose it — the <span class="mono">pnl-card-….json</span> file from the card's page
+      (“Verify without trusting Origami”, “Card bundle”)</p>
+    <input type="file" id="file" accept=".json,application/json" hidden>
+  </label>
+
+  <div id="busy" class="panel hidden"><p>Checking the proofs…</p></div>
+  <div id="report" class="hidden"></div>
+
+  <p class="foot">Verifier sha256 <span class="mono" id="sha"></span> · pnl-zk {{VERSION}}</p>
+</main>
+
+<script>
+{{WASM_EXEC}}
+</script>
+
+<script>
+// The published anchor wallets, from internal/bundle/networks.go.
+const NETWORKS = {{NETWORKS}}
+const WASM_BASE64 = '{{WASM_BASE64}}'
+const WASM_SHA256 = '{{WASM_SHA256}}'
+
+const PNL_SCALE = 24 // pnl and drawdown are integers in 1e-24 USD
+const EQUITY_SCALE = 12 // max equity is in 1e-12 USD
+
+const $ = (id) => document.getElementById(id)
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+
+// An integer string scaled by 10^scale, as a decimal with `digits` places, rounded half away from zero.
+function scaled(raw, scale, digits = 2) {
+  const v = BigInt(raw)
+  const abs = v < 0n ? -v : v
+  const drop = 10n ** BigInt(scale - digits)
+  const r = (abs + drop / 2n) / drop
+  const unit = 10n ** BigInt(digits)
+  const text = `${(r / unit).toLocaleString('en-US')}.${(r % unit).toString().padStart(digits, '0')}`
+  return v < 0n && r !== 0n ? `-${text}` : text
+}
+
+// Return in percent: pnl / max equity.
+function returnPercent(pnl, maxEq) {
+  if (BigInt(maxEq) === 0n) return null
+  const p = (BigInt(pnl) * 100n * 10n ** 8n) / (BigInt(maxEq) * 10n ** BigInt(PNL_SCALE - EQUITY_SCALE))
+  return scaled(p.toString(), 8, 2)
+}
+
+let verify
+async function loadVerifier() {
+  const bytes = Uint8Array.from(atob(WASM_BASE64), (c) => c.charCodeAt(0))
+  const go = new Go()
+  const { instance } = await WebAssembly.instantiate(bytes, go.importObject)
+  go.run(instance)
+  verify = globalThis.pnlVerifyBundle
+}
+
+function tiles(v) {
+  const ret = returnPercent(v.pnl, v.max_eq)
+  const tone = (s) => (s.startsWith('-') ? 'down' : 'up')
+  const pnl = scaled(v.pnl, PNL_SCALE)
+  return `<div class="tiles">
+    <div class="tile"><span>PnL</span><b class="${tone(pnl)}">${pnl} USD</b></div>
+    <div class="tile"><span>Return (PnL / max equity)</span><b>${ret === null ? '—' : `${ret}%`}</b></div>
+    <div class="tile"><span>Max drawdown</span><b>${scaled(v.dd, PNL_SCALE)} USD</b></div>
+    <div class="tile"><span>Max equity</span><b>${scaled(v.max_eq, EQUITY_SCALE)} USD</b></div>
+    <div class="tile"><span>Late records</span><b>${v.n_late}</b></div>
+  </div>`
+}
+
+// The browser cannot read Cardano itself here (the public Koios API sends no CORS headers), so the anchors are a
+// list to open in the explorer; the CLI checks them automatically.
+function anchors(res) {
+  const net = NETWORKS.find((n) => n.testnet === res.anchors[0].wallet_address.startsWith('addr_test1'))
+  const wallet = (day) => net.wallets.find((w) => w.from <= day && (!w.to || day <= w.to))
+  const rows = res.anchors.map((a) => {
+    const w = wallet(a.day)
+    return `<tr>
+      <td>${esc(a.day)}</td>
+      <td><a href="${esc(net.explorer + a.tx_hash)}" target="_blank" rel="noreferrer" class="mono">${esc(a.tx_hash.slice(0, 12))}…</a></td>
+      <td class="mono">{"v": 2, "day": "${esc(a.day)}", "root": "${esc(a.combined_root)}"}</td>
+      <td class="mono">${w ? esc(w.address) : '<span class="down">no published wallet for this day</span>'}</td>
+    </tr>`
+  })
+  return `<div class="panel">
+    <h2>Anchors on ${esc(net.name)}</h2>
+    ${net.testnet ? '<p class="note">This card is anchored on Cardano preprod, a test network for trying the system out: its records carry no weight. Real cards are anchored on Cardano mainnet.</p><br>' : ''}
+    <p>Each day's data was written to Cardano on that day. Open each transaction: under metadata label
+      <span class="mono">6765</span> it must carry the record below, and it must be sent from the wallet in the
+      last column. The command-line check does this automatically:
+      <span class="mono">pnl-zk verify-bundle -bundle FILE -koios ${esc(net.koios)}</span></p><br>
+    <table><thead><tr><th>Day</th><th>Transaction</th><th>Record under label 6765</th><th>Sent from</th></tr></thead>
+    <tbody>${rows.join('')}</tbody></table>
+  </div>`
+}
+
+function render(res) {
+  const head = res.ok
+    ? `<div class="panel verdict ok"><div class="seal">✓</div><div>
+        <div class="status">The proofs hold</div>
+        <h2>${esc(res.exchange)} account ${esc(res.account_tag.slice(0, 8))}…, ${esc(res.first_day)} to ${esc(res.last_day)}</h2>
+        <p>Every proof is valid and the figures below are what they prove. Check the anchors below to see that the days were fixed on Cardano when they happened.</p>
+      </div></div>`
+    : `<div class="panel verdict bad"><div class="seal">✗</div><div>
+        <div class="status">This card does not verify</div>
+        <p>Its figures are not shown: they are not proven.</p>
+        <ul class="errors">${(res.errors || []).map((e) => `<li class="mono">${esc(e)}</li>`).join('')}</ul>
+      </div></div>`
+  if (!res.ok) return head
+  return `${head}
+    <div class="panel"><h2>${esc(res.first_day)} to ${esc(res.last_day)}, ${res.period.days} days</h2>${tiles(res.period)}</div>
+    <div class="panel"><h2>All time, since ${esc(res.genesis_day)}</h2>${tiles(res.all_time)}</div>
+    ${res.anchors && res.anchors.length ? anchors(res) : ''}`
+}
+
+async function check(file) {
+  $('report').classList.add('hidden')
+  $('busy').classList.remove('hidden')
+  try {
+    const res = JSON.parse(await verify(await file.text()))
+    $('report').innerHTML = render(res)
+  } catch (e) {
+    $('report').innerHTML = `<div class="panel verdict bad"><div class="seal">✗</div><div><div class="status">Not a card file</div><p>${esc(e)}</p></div></div>`
+  }
+  $('busy').classList.add('hidden')
+  $('report').classList.remove('hidden')
+}
+
+$('sha').textContent = WASM_SHA256
+const ready = loadVerifier()
+const take = (file) => file && ready.then(() => check(file))
+$('file').addEventListener('change', (e) => take(e.target.files[0]))
+const drop = $('drop')
+drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over') })
+drop.addEventListener('dragleave', () => drop.classList.remove('over'))
+drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files[0]) })
+</script>
+</body>
+</html>
