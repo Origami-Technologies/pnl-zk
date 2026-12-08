@@ -18,6 +18,7 @@ var Networks = []Network{
 		Name:     "Cardano mainnet",
 		Koios:    "https://api.koios.rest/api/v1",
 		Explorer: "https://cardanoscan.io/transaction/",
+		Wallets:  []Wallet{{Address: "addr1v9v5fjppxtvnldkdalywnaqtk2l5ac74wr3u5pf087re0hgfq2ren", From: "2026-12-09"}},
 	},
 	{
 		Name:     "Cardano preprod",
