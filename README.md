@@ -13,10 +13,12 @@ Running it yourself lets you check a card without trusting Origami's page or ser
 
 ## Verify a card in your browser, offline
 
-1. Download `pnl-verify.html` from the [latest release](https://github.com/Origami-Technologies/pnl-zk/releases/latest).
-2. On the card's verify page, under "Verify without trusting Origami", download the card bundle
+1. On the card's verify page, under "Verify without trusting Origami", download the card bundle
    (`pnl-card-<id>.json`).
-3. Open `pnl-verify.html` in a browser and drop the card file on it.
+2. Open [origami-technologies.github.io/pnl-zk](https://origami-technologies.github.io/pnl-zk/), served by GitHub
+   from this repository's latest release, and drop the card file on it. To run it fully offline, download
+   `pnl-verify.html` from the [latest release](https://github.com/Origami-Technologies/pnl-zk/releases/latest) and
+   open it from disk: it is the same file.
 
 The page makes no network requests. It runs this repository's verifier (`internal/bundle`), compiled to
 WebAssembly and embedded in the page, and checks every proof and the figures they prove. The anchors on Cardano
